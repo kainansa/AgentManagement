@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AeroFlow AI — Multi-Agent Orchestrator</title>
+  <link rel="stylesheet" href="/css/liquid.css" />
+</head>
+<body>
+  <div class="liquid-bg">
+    <div class="blob blob-1"></div>
+    <div class="blob blob-2"></div>
+    <div class="blob blob-3"></div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Topbar -->
+    <header class="glass topbar">
+      <div class="brand">
+        <div class="brand-orb">AF</div>
+        <div>
+          <h1>AeroFlow AI Orchestrator</h1>
+          <small id="liveIndicator">● Kết nối Live SSE...</small>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <select id="projectSelect" style="width: 190px;"></select>
+        <select id="batchSelect" style="width: 210px;"></select>
+        <span id="quotaCountdown" class="quota-pill hidden">⏳ Quota 5h: --:--:--</span>
+        <button id="btnStartBatch" class="btn btn-primary" onclick="startBatch()">▶ Chạy Hàng Đợi</button>
+        <button id="btnPauseBatch" class="btn" onclick="pauseBatch()">⏸ Tạm Dừng</button>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="glass nav-tabs">
+      <button class="tab-btn active" data-tab="queue" onclick="switchTab('queue')">⚡ Hàng Đợi & Lệnh</button>
+      <button class="tab-btn" data-tab="kanban" onclick="switchTab('kanban')">📋 Bảng Jira (Kanban)</button>
+      <button class="tab-btn" data-tab="table" onclick="switchTab('table')">🧪 Bảng Test & Lỗi</button>
+      <button class="tab-btn" data-tab="handoff" onclick="switchTab('handoff')">🔄 Handoff & Git</button>
+      <button class="tab-btn" data-tab="settings" onclick="switchTab('settings')">⚙️ Agents & Remote Bot</button>
+    </nav>
+
+    <!-- TAB 1: Queue & Commands -->
+    <section id="tab-queue" class="tab-panel">
+      <div class="grid-2">
+        <!-- Left: Add & Bulk Import -->
+        <div class="glass panel">
+          <h2 style="margin-top:0;font-size:16px;">➕ Thêm Câu Lệnh Mới</h2>
+          <div class="grid-2" style="grid-template-columns:1fr 1fr;gap:10px;">
+            <div>
+              <label>Template nhanh</label>
+              <select id="templateSelect" onchange="applyTemplate()">
+                <option value="">-- Chọn mẫu prompt --</option>
+              </select>
+            </div>
+            <div>
+              <label>Agent ưu tiên</label>
+              <select id="newTaskAgent" onchange="syncModelDropdown('newTaskAgent', 'newTaskModel')"></select>
+            </div>
+          </div>
+
+          <div class="mt-1">
+            <label>Tiêu đề ngắn</label>
+            <input id="newTaskTitle" placeholder="VD: Tạo API đăng nhập JWT" />
+          </div>
+
+          <div class="mt-1">
+            <div class="flex-row" style="justify-content:space-between;">
+              <label style="margin:0;">Nội dung câu lệnh (Prompt)</label>
+              <button type="button" class="btn btn-sm" onclick="pickTargetFile()">📄 Chọn File ({{target_file}})</button>
+            </div>
+            <textarea id="newTaskPrompt" rows="4" class="mt-1" placeholder="Nhập câu lệnh gửi cho AI..."></textarea>
+          </div>
+
+          <div class="grid-2 mt-1" style="grid-template-columns:1fr 1fr;gap:10px;">
+            <div>
+              <label>Model</label>
+              <select id="newTaskModel"></select>
+            </div>
+            <div>
+              <label>Lệnh Verify Gate (Test/Lint)</label>
+              <input id="newTaskVerify" placeholder="VD: dotnet test / npm test" />
+            </div>
+          </div>
+
+          <div class="grid-2 mt-1" style="grid-template-columns:1fr 1fr;gap:10px;">
+            <div>
+              <label>Phụ thuộc Task ID (tùy chọn)</label>
+              <input id="newTaskDep" type="number" placeholder="ID task phải Done trước" />
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;padding-top:18px;">
+              <input id="newTaskApproval" type="checkbox" style="width:auto;" />
+              <label for="newTaskApproval" style="margin:0;">Cần duyệt tay (Approval Gate)</label>
+            </div>
+          </div>
+
+          <div class="flex-row mt-2">
+            <button class="btn btn-primary" onclick="addSingleTask()">➕ Thêm vào Hàng Đợi</button>
+            <button class="btn" onclick="openBulkModal()">📥 Nhập Hàng Loạt (Bulk)</button>
+          </div>
+        </div>
+
+        <!-- Right: Batch Failover & Queue List -->
+        <div class="glass panel">
+          <div class="flex-row" style="justify-content:space-between;">
+            <h2 style="margin:0;font-size:16px;">📜 Danh Sách Lệnh Đang Chờ</h2>
+            <span id="batchStatusBadge" class="badge badge-None">Idle</span>
+          </div>
+
+          <div class="glass-subtle mt-1" style="padding:12px;">
+            <div class="grid-2" style="grid-template-columns:2fr 1fr;gap:10px;">
+              <div>
+                <label>Chuỗi Failover khi hết Quota (cách nhau dấu phẩy)</label>
+                <input id="batchFailover" value="antigravity,claude-cli,direct-api" />
+              </div>
+              <div>
+                <label>Chờ Quota 5h (phút)</label>
+                <input id="batchQuotaMins" type="number" value="300" />
+              </div>
+            </div>
+          </div>
+
+          <div id="queueList" class="mt-2" style="max-height:460px;overflow-y:auto;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Jira Kanban -->
+    <section id="tab-kanban" class="tab-panel hidden">
+      <div class="glass panel">
+        <div class="flex-row" style="justify-content:space-between;margin-bottom:12px;">
+          <h2 style="margin:0;font-size:16px;">📋 Bảng Theo Dõi Kiểu Jira</h2>
+          <small style="color:var(--text-muted)">Bấm vào từng thẻ để xem chi tiết Prompt, Git Diff & Log lỗi</small>
+        </div>
+        <div id="kanbanBoard" class="kanban-board"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: Test & Audit Table -->
+    <section id="tab-table" class="tab-panel hidden">
+      <div class="glass panel">
+        <div class="flex-row" style="justify-content:space-between;margin-bottom:14px;">
+          <h2 style="margin:0;font-size:16px;">🧪 Bảng Test & Báo Cáo Lỗi</h2>
+          <div class="flex-row">
+            <select id="filterStatus" style="width:160px;" onchange="renderTestTable()">
+              <option value="">Tất cả trạng thái</option>
+              <option value="Done">Done</option>
+              <option value="Queued">Queued</option>
+              <option value="Running">Running</option>
+              <option value="Blocked">Blocked</option>
+              <option value="Failed">Failed</option>
+              <option value="Waiting_Quota">Waiting Quota</option>
+            </select>
+            <a id="btnExportMd" class="btn" href="/api/export/markdown" target="_blank">⬇ Export .MD</a>
+            <a id="btnExportCsv" class="btn" href="/api/export/csv" target="_blank">⬇ Export .CSV</a>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Tiêu đề</th>
+                <th>Agent / Model</th>
+                <th>Trạng thái</th>
+                <th>Verify Gate</th>
+                <th>Retry</th>
+                <th>Thời gian</th>
+                <th>Lỗi / Tóm tắt</th>
+                <th>Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="testTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Handoff & Git -->
+    <section id="tab-handoff" class="tab-panel hidden">
+      <div class="grid-2">
+        <div class="glass panel">
+          <div class="flex-row" style="justify-content:space-between;">
+            <h2 style="margin:0;font-size:16px;">📄 Ngữ cảnh Bàn giao (`handoff.md`)</h2>
+            <button class="btn btn-primary btn-sm" onclick="saveHandoff()">💾 Lưu handoff.md</button>
+          </div>
+          <small id="handoffPathLabel" style="color:var(--text-muted);"></small>
+          <textarea id="handoffEditor" rows="16" class="mt-1" style="font-family:monospace;font-size:12.5px;"></textarea>
+        </div>
+
+        <div class="glass panel">
+          <h2 style="margin-top:0;font-size:16px;">⏪ Git Checkpoints & Nhật ký Quota 5h</h2>
+          <div id="gitCheckpointsList" style="max-height:240px;overflow-y:auto;"></div>
+          <h3 style="font-size:14px;margin-top:16px;">⏳ Lịch sử chạm Quota</h3>
+          <div id="quotaEventsList" style="max-height:200px;overflow-y:auto;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: Agents & Remote Bot -->
+    <section id="tab-settings" class="tab-panel hidden">
+      <div class="grid-2">
+        <div class="glass panel">
+          <h2 style="margin-top:0;font-size:16px;">📁 Cấu hình Workspace Dự Án</h2>
+          <div class="mt-1">
+            <label>Tên dự án</label>
+            <input id="projName" />
+          </div>
+          <div class="mt-1">
+            <label>Đường dẫn thư mục Code (Workspace Path)</label>
+            <div class="flex-row">
+              <input id="projPath" style="flex:1;" />
+              <button type="button" class="btn btn-sm" onclick="pickWorkspaceFolder()">📁 Chọn Thư Mục</button>
+            </div>
+          </div>
+          <div class="grid-2 mt-1" style="grid-template-columns:1fr 1fr;gap:10px;">
+            <div>
+              <label>Lệnh Verify mặc định</label>
+              <input id="projVerify" placeholder="VD: dotnet test" />
+            </div>
+            <div>
+              <label>File Handoff (.md)</label>
+              <input id="projHandoff" value="handoff.md" />
+            </div>
+          </div>
+          <div class="mt-1">
+            <label>Antigravity Project ID (để chat tạo đúng vào Project trên Antigravity)</label>
+            <div class="flex-row">
+              <input id="projAgyId" placeholder="Để trống hoặc bấm Tìm Project ID" style="flex:1;" />
+              <button type="button" class="btn btn-sm" onclick="fetchAgyProjects()">🔍 Tìm Project ID</button>
+            </div>
+            <select id="projAgySelect" class="mt-1 hidden" onchange="document.getElementById('projAgyId').value = this.value"></select>
+          </div>
+          <div class="flex-row mt-1">
+            <input id="projGitAuto" type="checkbox" style="width:auto;" checked />
+            <label for="projGitAuto" style="margin:0;">Tự động Git Commit Checkpoint sau mỗi task</label>
+          </div>
+          <div class="flex-row mt-2">
+            <button class="btn btn-primary" onclick="saveProject()">💾 Lưu Dự Án</button>
+            <button class="btn" onclick="createNewProject()">➕ Tạo Project Mới</button>
+          </div>
+
+          <hr style="border:none;border-top:1px solid rgba(14,165,233,0.2);margin:20px 0;" />
+
+          <h2 style="margin-top:0;font-size:16px;">📱 Điều Khiển Từ Xa (Telegram & Discord)</h2>
+          <div class="glass-subtle mt-1" style="padding:12px;">
+            <div class="flex-row">
+              <input id="tgEnabled" type="checkbox" style="width:auto;" />
+              <label for="tgEnabled" style="margin:0;">Bật Telegram Bot (Long-Polling)</label>
+            </div>
+            <div class="grid-2 mt-1" style="grid-template-columns:1fr 1fr;gap:10px;">
+              <div><label>Bot Token</label><input id="tgToken" type="password" /></div>
+              <div><label>Allowed Chat ID</label><input id="tgChatId" placeholder="VD: 123456789" /></div>
+            </div>
+            <button class="btn btn-sm mt-1" onclick="testTelegram()">🔔 Test Telegram</button>
+          </div>
+
+          <div class="glass-subtle mt-1" style="padding:12px;">
+            <div class="flex-row">
+              <input id="dcEnabled" type="checkbox" style="width:auto;" />
+              <label for="dcEnabled" style="margin:0;">Bật Discord Bot (Gateway)</label>
+            </div>
+            <div class="grid-3 mt-1" style="gap:8px;">
+              <div><label>Bot Token</label><input id="dcToken" type="password" /></div>
+              <div><label>Channel ID</label><input id="dcChannelId" /></div>
+              <div><label>Allowed User ID</label><input id="dcUserId" /></div>
+            </div>
+            <button class="btn btn-sm mt-1" onclick="testDiscord()">🔔 Test Discord</button>
+          </div>
+
+          <button class="btn btn-primary mt-2" onclick="saveRemoteSettings()">💾 Lưu Cấu Hình Remote Bot</button>
+        </div>
+
+        <div class="glass panel">
+          <h2 style="margin-top:0;font-size:16px;">🤖 Cấu hình Multi-Agent Adapters</h2>
+          <div id="agentConfigsList"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Bulk Import Modal -->
+  <div id="bulkModal" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="flex-row" style="justify-content:space-between;">
+        <h2 style="margin:0;">📥 Nhập Hàng Loạt Câu Lệnh</h2>
+        <button class="btn btn-sm" onclick="closeModal('bulkModal')">✕ Đóng</button>
+      </div>
+      <p style="font-size:13px;color:var(--text-muted);">Mỗi câu lệnh cách nhau bằng dấu <code>---</code> trên một dòng riêng.</p>
+      <textarea id="bulkText" rows="10" placeholder="Tạo model User và migration&#10;---&#10;Viết API đăng ký và đăng nhập JWT&#10;---&#10;Viết unit test cho AuthService"></textarea>
+      <div class="grid-3 mt-1">
+        <div><label>Agent mặc định</label><select id="bulkAgent" onchange="syncModelDropdown('bulkAgent', 'bulkModel')"></select></div>
+        <div><label>Model</label><select id="bulkModel"></select></div>
+        <div><label>Lệnh Verify</label><input id="bulkVerify" placeholder="dotnet test" /></div>
+      </div>
+      <div class="flex-row mt-2">
+        <button class="btn btn-primary" onclick="submitBulkImport()">🚀 Nạp Vào Hàng Đợi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Task Inspector Modal -->
+  <div id="inspectorModal" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="flex-row" style="justify-content:space-between;">
+        <h2 id="inspTitle" style="margin:0;">Task #</h2>
+        <button class="btn btn-sm" onclick="closeModal('inspectorModal')">✕ Đóng</button>
+      </div>
+      <div id="inspMeta" class="flex-row mt-1"></div>
+      <div id="inspActions" class="flex-row mt-1"></div>
+
+      <h4 class="mt-2 mb-1">Prompt</h4>
+      <pre id="inspPrompt" class="code-box"></pre>
+
+      <h4 class="mt-2 mb-1">Tóm tắt / Kết quả AI</h4>
+      <pre id="inspSummary" class="code-box"></pre>
+
+      <h4 class="mt-2 mb-1">Lỗi / Verify Log</h4>
+      <pre id="inspError" class="code-box"></pre>
+
+      <h4 class="mt-2 mb-1">Git Diff (Lần chạy gần nhất)</h4>
+      <pre id="inspDiff" class="code-box"></pre>
+    </div>
+  </div>
+
+  <script src="/js/app.js"></script>
+</body>
+</html>
